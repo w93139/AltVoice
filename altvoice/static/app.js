@@ -180,17 +180,20 @@ function showWork(id, focus=true) {
     $("#now").textContent = clock(audio.currentTime);
   };
   $("#hidePlayer").onclick = () => { currentWork = ""; stopAudio(); block.hidden = true; };
-  if (focus) requestAnimationFrame(()=>block.scrollIntoView({behavior:"smooth",block:"nearest"}));
+  if (focus) requestAnimationFrame(()=>block.scrollIntoView({
+    behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth",block:"nearest"
+  }));
 }
 function slot(kind) {
   const isSong = kind === "song";
   const row = find(isSong?"songs":"voices", chosen[kind]);
   const element = $("#"+kind+"Slot");
-  const art = `<img class="illustration" alt="" src="/static/${kind}.png">`;
+  const art = `<img class="illustration" alt="" src="/static/${isSong?"record":"mic"}.webp">`;
   if (!row) {
     element.innerHTML = `<button class="drop" type="button" data-add="${kind}" data-job>
       ${art}
-      <span class="dropName">${isSong ? "导入原唱歌曲" : "添加参考音色"}</span>
+      <span class="dropIcon">${icon(isSong?"upload":"plus")}</span>
+      <span class="dropName">${isSong ? "导入歌曲" : "添加音色"}</span>
       <small>${isSong ? "WAV · MP3 · M4A · FLAC" : "参考歌曲或清唱人声"}</small>
     </button>`;
   } else {
@@ -244,7 +247,7 @@ function workRow(w) {
 function renderWorks() {
   const match = $("#findWork").value.trim().toLowerCase();
   const rows = S.works.filter(w => (filter==="all"||w.mode===filter) && (w.name + " " + w.title+" "+w.label).toLowerCase().includes(match));
-  const fallback = empty("list-music","暂无作品");
+  const fallback = empty("disc-3","暂无作品");
   $("#works").innerHTML = groups(rows,w=>w.title,workRow,"work") || (match ? empty("search","未找到作品") : fallback);
   $("#recentList").innerHTML = S.works.slice(0,3).map(workRow).join("") || fallback;
   updateBusy();
@@ -312,7 +315,7 @@ async function monitor(job,pending={}) {
     busy = true;
     updateBusy();
     $("#progress").hidden = false;
-    $("#phase").textContent = job.phase;
+    if ($("#phase").textContent !== job.phase) $("#phase").textContent = job.phase;
     $("#elapsed").textContent = clock(Math.max(0,Date.now()/1000-job.started));
     const remain=pending.estimate-Math.max(0,Date.now()/1000-job.started);
     $("#estimate").textContent=pending.estimate ? (remain>0?"预计还需 "+clock(Math.ceil(remain)):"正在处理，已超过预计时间"):"";
@@ -433,6 +436,11 @@ function submit(mode) {
   begin("/api/convert",{...chosen,mode,start});
 }
 function setup() {
+  $(".skip").onclick = event => {
+    event.preventDefault();
+    $("#main").focus({preventScroll:true});
+    $("#main").scrollIntoView({block:"start"});
+  };
   $$("[data-i]").forEach(el=>el.outerHTML=icon(el.dataset.i));
   $("#sync").onclick = () => library("sync");
   $("#recent").onclick = recentSongs;

@@ -12,7 +12,7 @@
 4. 在「自动选段」菜单里选「指定起点」，也可直接拖动波形。点击「试听 20 秒」后可在同一时间点切换原唱和换声版。手选起点以秒计，尾段不足 20 秒时只取剩余部分。波形旁的播放按钮用于预听原曲，自动模式下播放开头，转换时再由分离出的人声决定试听位置。
 5. 对比同一首原曲的不同音色时，打开一条历史试听，换一个音色再试听。原曲、起点和时长相同的版本可直接切换。点击「转换整首」使用当前选中的音色。导出双声道 WAV 时，文件名包含音色、片段和版本标识。
 6. 任务串行运行，进度条表示当前阶段，时间根据历史速度粗估。移除历史作品会将对比文件夹移到 macOS 废纸篓，需要系统提供 `/usr/bin/trash`。已导出的文件、歌曲和音色保留。新版生成的作品包含恢复索引，放回原位置并重启后可重新识别。
-7. 在「我的音色」中按歌手查找、收藏或修改本机显示名称。别名和收藏仅在本机生效。上传确认框显示实际提交的原始名称。仅本机音色可以移入废纸篓，已同步音色可释放本机空间。顶部硬盘图标可查看音频文件占用、打开数据目录或清理带应用标记的中断任务。
+7. 在「我的音色」中按歌手查找、收藏或修改本机显示名称。别名和收藏仅在本机生效。上传确认框显示实际提交的原始名称。仅本机音色可以移入废纸篓，已同步音色可释放本机空间。点击「存储管理」可查看音频文件占用、打开数据目录或清理带应用标记的中断任务。
 
 当前参数为 44.1 kHz、30 步、0 半音。混音会尽量匹配原唱响度并保留伴奏声道。分离残留、合唱、混响、音域差异都会影响结果。
 
@@ -48,7 +48,7 @@ audio-separator --model_filename UVR_MDXNET_KARA_2.onnx --model_file_dir "$ALTVO
 | ALTVOICE_SHARED | `rmvpe/rmvpe.pt` | [RMVPE](https://huggingface.co/lj1995/VoiceConversionWebUI) |
 | ALTVOICE_UVR | `UVR_MDXNET_KARA_2.onnx` 及分离器的索引 | [audio-separator](https://github.com/karaokenerds/python-audio-separator) |
 
-从终端运行 `./启动\ AltVoice.command` 时可沿用当前环境变量。Finder 双击使用默认路径。引擎 Python 环境也可运行网页服务。使用独立的网页环境时，在项目根目录新建 `.venv` 并安装 `requirements.txt`。页面右上角可查看文件缺失情况。服务只绑定本机 IPv4 回环地址，未提供网络访问或多用户权限隔离。
+从终端运行 `./启动\ AltVoice.command` 时可沿用当前环境变量。Finder 双击使用默认路径。引擎 Python 环境也可运行网页服务。使用独立的网页环境时，在项目根目录新建 `.venv` 并安装 `requirements.txt`。点击「本机就绪」或「环境待检查」可查看引擎状态和缺失的文件。服务只绑定本机 IPv4 回环地址，未提供网络访问或多用户权限隔离。
 
 ## 音色库
 
@@ -87,4 +87,4 @@ node --check altvoice/static/controls.js
 
 ## 许可
 
-AltVoice 自有代码使用 [MIT 许可](LICENSE)。图标来自 [Lucide](https://lucide.dev/)，许可见 [图标声明](altvoice/static/LUCIDE-LICENSE.txt)。外部程序和模型适用各自许可，[YingMusic-SVC 权重](https://huggingface.co/GiantAILab/YingMusic-SVC) 标注为 CC BY-NC 4.0。请使用自有或已获许可的歌曲和声音，遵守录音、词曲、表演及声音权益要求。代码许可不授予任何歌手、录音或模型的使用权。
+AltVoice 自有代码使用 [MIT 许可](LICENSE)。图标来自 [Lucide](https://lucide.dev/)，许可见 [图标声明](altvoice/static/LUCIDE-LICENSE.txt)。界面在本机加载 [Outfit](altvoice/static/outfit-LICENSE.txt) 与 [DM Mono](altvoice/static/dm-mono-LICENSE.txt) 字体，二者使用 SIL Open Font License 1.1。外部程序和模型适用各自许可，[YingMusic-SVC 权重](https://huggingface.co/GiantAILab/YingMusic-SVC) 标注为 CC BY-NC 4.0。请使用自有或已获许可的歌曲和声音，遵守录音、词曲、表演及声音权益要求。代码许可不授予任何歌手、录音或模型的使用权。

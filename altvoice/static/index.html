@@ -1,11 +1,12 @@
 <!doctype html>
-<html lang="zh-CN" data-type="software">
+<html lang="zh-CN" data-type="software" data-radius="soft">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="AltVoice 本地歌声转换与试听">
   <meta name="page-type" content="software">
   <meta name="site-kind" content="software">
+  <meta name="theme-color" content="#0f0f0f">
   <title>AltVoice · 歌曲换声</title>
   <link rel="icon" href="/static/mark.png">
   <link rel="stylesheet" href="/static/style.css">
@@ -21,7 +22,7 @@
       <a href="#voices"><i data-i="library"></i>我的音色</a>
       <a href="#history"><i data-i="history"></i>历史作品</a>
     </nav>
-    <button id="storage" class="icon" title="存储管理" aria-label="存储管理"><i data-i="hard-drive"></i></button>
+    <button id="storage" class="plain" title="存储管理" aria-label="存储管理"><i data-i="hard-drive"></i><span>存储管理</span></button>
     <button class="plain status" id="status" title="查看本机环境"><span class="dot"></span><span id="health">连接中</span><i data-i="info"></i></button>
   </div></header>
   <main class="shell" id="main" tabindex="-1">
@@ -29,14 +30,13 @@
     <section id="studio" aria-label="歌曲换声">
       <div class="page-title"><h1>歌曲换声</h1><button class="plain" id="reset"><i data-i="refresh-cw"></i>重新选择</button></div>
       <div class="inputs">
-        <span class="bridge"><i data-i="arrow-right"></i></span>
         <section class="slot">
-          <div class="slot-head"><h2><i data-i="music-2"></i>原唱歌曲</h2>
+          <div class="slot-head"><h2><span class="num">01</span>原唱歌曲</h2>
             <button class="plain" id="recent"><i data-i="history"></i>最近导入</button></div>
           <div id="songSlot" class="slot-body" data-drop="song"></div>
         </section>
         <section class="slot">
-          <div class="slot-head"><h2><i data-i="mic-vocal"></i>目标音色</h2>
+          <div class="slot-head"><h2><span class="num">02</span>目标音色</h2>
             <button class="plain" id="choose"><i data-i="library"></i>音色库</button></div>
           <div id="voiceSlot" class="slot-body" data-drop="voice"></div>
         </section>
@@ -81,8 +81,8 @@
       <div class="filters" id="filters"><button aria-pressed="true" data-mode="all">全部</button><button aria-pressed="false" data-mode="preview">试听</button><button aria-pressed="false" data-mode="full">整曲</button></div>
       <div id="works"></div>
     </section>
-    <section id="progress" hidden aria-live="polite"><span id="estimate"></span>
-      <div><i data-i="loader-circle"></i><b id="phase"></b><span id="elapsed"></span>
+    <section id="progress" hidden><span id="estimate"></span>
+      <div><i data-i="loader-circle"></i><b id="phase" role="status"></b><span id="elapsed"></span>
         <button class="plain" id="cancel"><i data-i="square"></i>取消</button></div>
       <progress value="0" max="100" aria-label="任务阶段"></progress>
     </section>
