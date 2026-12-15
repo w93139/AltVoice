@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AltVoice · 歌曲换声</title>
+  <link rel="icon" href="/static/mark.png">
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+  <header><div class="shell top">
+    <a class="brand" href="#studio"><img src="/static/mark.png" alt="" width="34" height="34">AltVoice</a>
+    <nav aria-label="主导航">
+      <a href="#studio"><i data-i="audio-lines"></i>歌曲换声</a>
+      <a href="#voices"><i data-i="library"></i>我的音色</a>
+      <a href="#history"><i data-i="history"></i>历史作品</a>
+    </nav>
+    <button class="plain status" id="status" title="查看本机环境"><span class="dot"></span><span id="health">连接中</span><i data-i="info"></i></button>
+  </div></header>
+  <main class="shell">
+    <aside id="warning" role="status" hidden></aside>
+    <section id="studio" aria-label="歌曲换声">
+      <div class="page-title"><h1>歌曲换声</h1><button class="plain" id="reset"><i data-i="refresh-cw"></i>重新选择</button></div>
+      <div class="inputs">
+        <section class="slot">
+          <div class="slot-head"><h2><i data-i="music-2"></i>原唱歌曲</h2>
+            <button class="plain" id="recent"><i data-i="history"></i>最近导入</button></div>
+          <div id="songSlot" class="slot-body" data-drop="song"></div>
+        </section>
+        <section class="slot">
+          <div class="slot-head"><h2><i data-i="mic-vocal"></i>目标音色</h2>
+            <button class="plain" id="choose"><i data-i="library"></i>音色库</button></div>
+          <div id="voiceSlot" class="slot-body" data-drop="voice"></div>
+        </section>
+      </div>
+      <div class="actions">
+        <label class="start-label"><i data-i="scissors"></i>试听起点
+          <select id="startChoice" aria-label="试听起点"><option value="auto">自动选段</option><option value="manual">指定时间</option></select></label>
+        <label id="manual" hidden><input aria-label="起点秒数" id="start" type="number" step="0.1" value="0" min="0"> 秒</label>
+        <div class="btns">
+          <button id="preview" class="secondary" data-job><i data-i="headphones"></i>试听 20 秒</button>
+          <button id="full" class="primary" data-job><i data-i="audio-lines"></i>转换整首</button>
+        </div>
+      </div>
+    </section>
+    <section id="voices" hidden>
+      <div class="page-title"><h1>我的音色</h1><div class="btns">
+        <button class="secondary" id="sync" data-job><i data-i="refresh-cw"></i>刷新私库</button>
+        <button class="primary" id="add" data-job><i data-i="plus"></i>添加音色</button>
+      </div></div>
+      <div class="toolbar">
+        <label class="search"><i data-i="search"></i><input type="search" id="findVoice" placeholder="搜索歌手或片段" aria-label="搜索音色"></label>
+        <span class="summary" id="sizes"></span>
+      </div>
+      <div id="voiceList"></div>
+    </section>
+    <section id="history" hidden>
+      <div class="page-title"><h1>历史作品</h1>
+        <label class="search"><i data-i="search"></i><input type="search" id="findWork" placeholder="搜索歌曲或歌手" aria-label="搜索作品"></label>
+      </div>
+      <div class="filters" id="filters"><button aria-pressed="true" data-mode="all">全部</button><button aria-pressed="false" data-mode="preview">试听</button><button aria-pressed="false" data-mode="full">整曲</button></div>
+      <div id="works"></div>
+    </section>
+    <section id="progress" hidden aria-live="polite">
+      <div><i data-i="loader-circle"></i><b id="phase"></b><span id="elapsed"></span>
+        <button class="plain" id="cancel"><i data-i="square"></i>取消</button></div>
+      <progress value="0" max="100" aria-label="任务阶段"></progress>
+    </section>
+    <section id="playback" hidden></section>
+    <section id="latest">
+      <div class="section-title"><h2>最近作品</h2><a href="#history">查看全部 <i data-i="chevron-right"></i></a></div>
+      <div id="recentList"></div>
+    </section>
+  </main>
+  <dialog id="dialog" aria-labelledby="modalTitle">
+    <div class="modal-head"><h2 id="modalTitle"></h2><button class="icon" id="close" aria-label="关闭" title="关闭"><i data-i="x"></i></button></div>
+    <div id="modalBody"></div>
+  </dialog>
+  <div role="status" id="toast" hidden></div>
+  <input id="songFile" type="file" hidden accept="audio/*,.flac,.m4a,.aif,.aiff">
+  <audio id="audio" preload="none"></audio>
+</body></html>
