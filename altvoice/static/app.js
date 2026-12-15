@@ -6,7 +6,7 @@ const icon = name => `<svg aria-hidden="true" class="ico"><use href="/static/ico
 const button = (name, title, attrs) => `<button type="button" class="icon" aria-label="${title}" title="${title}" ${attrs}>${icon(name)}</button>`;
 const esc = v => String(v).replace(/[&<>"']/g, ch => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"})[ch]);
 const clock = n => Math.floor(n / 60) + ":" + String(Math.floor(n % 60)).padStart(2, "0");
-const size = n => n ? (n / 1000000).toFixed(2) + " MB" : "0 MB";
+const size = n => n>=1e9?(n/1e9).toFixed(2)+" GB":n ? (n / 1000000).toFixed(2) + " MB" : "0 MB";
 const shortDate = stamp => new Date(stamp * 1000).toLocaleString("zh-CN", {
   month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hour12:false
 });
@@ -32,6 +32,7 @@ function alertBar(text = "") {
   $("#warning").hidden = !text;
 }
 function modal(title, content) {
+  stopAudio();
   $("#modalTitle").textContent = title;
   $("#modalBody").innerHTML = content;
   if (!dialog.open) dialog.showModal();
@@ -52,11 +53,22 @@ function switchPage() {
   $("#latest").hidden = active !== "studio";
   $("#playback").hidden = active !== "studio" || !currentWork;
   document.title = "AltVoice · " + $("#"+active+" h1").textContent;
-  if (active !== "studio") stopAudio();
+  stopAudio();
+  drawWave();
   window.scrollTo(0,0);
 }
 function updateBusy() {
-  $$("[data-job]").forEach(el => el.disabled = busy);
+  $$("[data-job],[data-track]").forEach(el => el.disabled = busy || el.hasAttribute("data-missing"));
+  const song=find("songs",chosen.song),voice=find("voices",chosen.voice);
+  const ready=song && voice && (voice.local || voice.cloud) && !S.missing.length && !busy;
+  $("#preview").disabled=!ready || (mode==="manual" && !$("#start").validity.valid);
+  $("#full").disabled=!ready;
+  $("#preview").title=ready?"试听选段":(!song?"先导入原唱歌曲":!voice?"请选择目标音色":"请检查文件或任务状态");
+  $("#full").title=$("#preview").title;
+  $("#startChoice").disabled=busy;
+  $("#waveRange").disabled=busy;
+  $("#start").disabled=busy;
+  if(busy)menu(false);
   $("#sync").disabled = busy || !S.bound;
   $("#reset").disabled = busy || !(chosen.song || chosen.voice || currentWork);
 }
@@ -67,18 +79,19 @@ function choose(kind, id) {
   stopAudio();
   dialog.close();
   if (kind === "song") {
-    $("#startChoice").value = "auto";
-    $("#manual").hidden = true;
-    $("#start").value = 0;
+    setMode("auto",0);
   }
   location.hash = "studio";
   render();
 }
 function stopAudio() {
+  excerpt=false;
+  if($("#seek")){$("#seek").value=0;$("#now").textContent="0:00";}
   audio.pause();
   currentUrl = "";
   audio.removeAttribute("src");
   audio.load();
+  drawWave();
   paintAudio();
 }
 function playToggle(path) {
@@ -101,7 +114,13 @@ function paintAudio() {
     el.setAttribute("aria-label", el.title);
     el.innerHTML = icon(on ? "pause" : "play");
   });
-  if (currentWork && currentUrl === "/media/"+currentTrack+"/"+currentWork && $("#seek")) {
+  const listening=excerpt && !audio.paused;
+  if($("#listen").dataset.active!==String(listening)){
+    $("#listen").dataset.active=String(listening);
+    $("#listen").innerHTML=icon(listening?"pause":"play");
+    $("#listen").setAttribute("aria-label",listening?"暂停选段":$("#listen").title);
+  }
+  if (currentWork && currentUrl === $("#playback [data-play]")?.dataset.play && $("#seek")) {
     $("#seek").value = audio.currentTime;
     $("#now").textContent = clock(audio.currentTime);
   }
@@ -109,17 +128,28 @@ function paintAudio() {
 function playButton(kind,id) {
   return button("play","播放",'data-play="/media/'+kind+'/'+id+'"');
 }
-function setAB(kind) {
-  if (currentTrack === kind) return;
-  const shouldPlay = !audio.paused;
+function setAB(kind,id) {
+  const prev=$("#playback [data-play]");
+  if (prev.dataset.play==="/media/"+kind+"/"+id)return;
+  const shouldPlay = currentUrl===prev.dataset.play && !audio.paused;
   const at = Number($("#seek").value);
+  excerpt=false;
   currentTrack = kind;
-  currentUrl = "/media/"+kind+"/"+currentWork;
+  if(kind==="result")activeVersion=id;
+  currentUrl = "/media/"+kind+"/"+id;
   audio.src = currentUrl;
   audio.currentTime = at;
-  if (shouldPlay) audio.play().catch(() => message("播放失败",true));
-  $$("[data-track]").forEach(el=>el.setAttribute("aria-pressed", String(el.dataset.track === kind)));
-  $("#playback [data-play]").dataset.play = currentUrl;
+  if (shouldPlay) audio.play().catch(e => {if(e.name!=="AbortError")message("播放失败",true);});
+  $$("[data-track]").forEach(el=>el.setAttribute("aria-pressed", String(el.dataset.track===kind && el.dataset.id===id)));
+  prev.dataset.play=currentUrl;
+  const v=find("works",activeVersion);
+  if(!v){currentWork="";stopAudio();$("#playback").hidden=true;return;}
+  chosen.voice=v.voice_id;
+  localStorage.setItem("voice",chosen.voice);
+  slot("voice");
+  updateBusy();
+  $("#playback a[download]").href="/media/result/"+activeVersion+"?export=true";
+  $("#playback .songText small").innerHTML=workDesc(v)+" · 耗时 "+v.elapsed+" 秒";
   paintAudio();
 }
 function showWork(id, focus=true) {
@@ -134,13 +164,14 @@ function showWork(id, focus=true) {
     <div class="section-title"><h2>对比试听</h2>
     ${button("x","收起对比",'id="hidePlayer"')}</div>
     <div class="comparison">
-      <div class="songText"><strong>${esc(work.title)}</strong><small>${esc(work.name)} · ${esc(work.label)} · ${work.mode === "preview" ? "试听 " + clock(work.start) + " 起" : "整曲"} · 耗时 ${work.elapsed} 秒</small></div>
-      <div class="filters"><button data-track="original" aria-pressed="false">原唱</button><button data-track="result" aria-pressed="true">换声版</button></div>
+      <div class="songText"><strong>${esc(work.title)}</strong><small>${workDesc(work)} · 耗时 ${work.elapsed} 秒</small></div>
+      ${versions(work)}
       <a class="secondary" download href="/media/result/${id}?export=true">${icon("download")}导出 WAV</a>
       <div class="timeline">${playButton("result",id)}<span id="now">0:00</span><input id="seek" type="range" min="0" max="${work.seconds}" value="0" step="0.01" aria-label="进度"><span>${clock(work.seconds)}</span></div>
     </div>`;
   $("#seek").oninput = event => {
-    const url = "/media/"+currentTrack+"/"+currentWork;
+    const url = $("#playback [data-play]").dataset.play;
+    excerpt=false;
     if (currentUrl !== url) {
       currentUrl = url;
       audio.src = url;
@@ -160,14 +191,14 @@ function slot(kind) {
     element.innerHTML = `<button class="drop" type="button" data-add="${kind}" data-job>
       ${art}
       <span class="dropName">${isSong ? "导入原唱歌曲" : "添加参考音色"}</span>
-      <small>${isSong ? "拖入或选择音频文件" : "参考歌曲或清唱人声"}</small>
+      <small>${isSong ? "WAV · MP3 · M4A · FLAC" : "参考歌曲或清唱人声"}</small>
     </button>`;
   } else {
     element.innerHTML = `<div class="selected">
       ${art}
-      <strong title="${esc(isSong?row.title:row.name)}">${esc(isSong?row.title:row.name)}</strong>
-      <small>${isSong ? clock(row.seconds) : esc(row.label) + " · " + clock(row.seconds) + " · " + statusText(row)}</small>
-      <div class="mini">${!isSong && !row.local ? button("cloud-download","下载到本机",'data-job data-action="download" data-key="'+row.id+'"') : playButton(kind,row.id)}
+      <strong title="${esc(isSong?row.title:displayName(row)) }">${esc(isSong?row.title:displayName(row)) }</strong>
+      <small>${isSong ? clock(row.seconds) : esc(displayLabel(row)) + " · " + clock(row.seconds) + " · " + statusText(row)}</small>
+      <div class="mini">${!isSong && !row.local && !row.cloud ? "" : !isSong && !row.local ? button("cloud-download","下载到本机",'data-job data-action="download" data-key="'+row.id+'"') : playButton(kind,row.id)}
         <button data-add="${kind}" class="plain" data-job>${icon("repeat-2")}更换</button>
       </div></div>`;
   }
@@ -184,17 +215,17 @@ function voiceRow(v, selectMode=false) {
       `data-key="${v.id}" data-action="${v.local?"release":"download"}" data-job`) : "";
   return `<div class="entry voice">
       <div class="lead">${play}</div>
-      <div class="songText"><strong>${esc(v.name)}</strong><small>${esc(v.label)} · ${clock(v.seconds)}</small></div>
+      <div class="songText"><strong>${esc(displayName(v))}</strong><small>${esc(displayLabel(v))} · ${clock(v.seconds)}</small></div>
       <span class="availability">${icon(v.cloud?"cloud":"hard-drive")}${statusText(v)}</span>
       ${selectMode ? "" : '<span class="detail">'+size(v.size)+'</span>'}
-      <div class="rowActions">${selectMode?"":cloudControl}
-        <button class="plain chooseRow" data-choose="voice" data-key="${v.id}" data-job>${v.local?"使用":"下载并使用"}${icon("chevron-right")}</button>
+      <div class="rowActions">${selectMode?"":button("star",v.favorite?"取消收藏":"收藏音色",'data-job data-fav="'+v.id+'" aria-pressed="'+!!v.favorite+'"')+cloudControl+button("pencil-line","管理音色",'data-job data-edit="'+v.id+'"')}
+        <button ${!v.local&&!v.cloud&&!v.conflict?"disabled data-missing":""} class="plain chooseRow" data-choose="voice" data-key="${v.id}" data-job>${v.local?"使用":"下载并使用"}${icon("chevron-right")}</button>
       </div></div>`;
 }
 function renderVoices() {
   const match = $("#findVoice").value.trim().toLowerCase();
-  const rows = S.voices.filter(v => (v.name + " " + v.label).toLowerCase().includes(match));
-  $("#voiceList").innerHTML = rows.map(v=>voiceRow(v)).join("") || empty("mic-vocal",match?"未找到音色":"暂无音色");
+  const rows = S.voices.filter(v => (displayName(v) + " " + displayLabel(v)).toLowerCase().includes(match) && (voiceView==="all" || v[voiceView])).sort((a,b)=>Number(!!b.favorite)-Number(!!a.favorite));
+  $("#voiceList").innerHTML = groups(rows,displayName,voiceRow,"voice") || empty("mic-vocal",match?"未找到音色":"暂无音色");
   $("#sizes").textContent = S.voices.length + " 段 · 本机 " + size(S.voices.reduce((sum,v)=>sum+(v.local?v.size:0),0)) +
     (S.bound ? " · 私库 "+size(S.voices.reduce((sum,v)=>sum+(v.cloud?v.size:0),0)) : " · 私库未绑定");
   updateBusy();
@@ -204,7 +235,7 @@ function workRow(w) {
   return `<div class="entry work">
     <div class="lead">${playButton("result",w.id)}</div>
     <div class="songText"><strong>${esc(w.title)}</strong>
-      <small>${esc(w.name)} · ${w.mode==="preview"?"试听":"整曲"} · ${clock(w.seconds)}</small></div>
+      <small>${workDesc(w)}</small></div>
     <span class="detail">${shortDate(w.created)}</span>
     <div class="rowActions"><button class="plain" data-job data-compare="${w.id}">${icon("headphones")}对比</button>
       <a title="导出 WAV" aria-label="导出 WAV" class="icon" download href="/media/result/${w.id}?export=true">${icon("download")}</a>
@@ -212,9 +243,9 @@ function workRow(w) {
 }
 function renderWorks() {
   const match = $("#findWork").value.trim().toLowerCase();
-  const rows = S.works.filter(w => (filter==="all"||w.mode===filter) && (w.name + " " + w.title).toLowerCase().includes(match));
+  const rows = S.works.filter(w => (filter==="all"||w.mode===filter) && (w.name + " " + w.title+" "+w.label).toLowerCase().includes(match));
   const fallback = empty("list-music","暂无作品");
-  $("#works").innerHTML = rows.map(workRow).join("") || (match ? empty("search","未找到作品") : fallback);
+  $("#works").innerHTML = groups(rows,w=>w.title,workRow,"work") || (match ? empty("search","未找到作品") : fallback);
   $("#recentList").innerHTML = S.works.slice(0,3).map(workRow).join("") || fallback;
   updateBusy();
   paintAudio();
@@ -224,6 +255,7 @@ function render() {
   $("#status").classList.toggle("issue", Boolean(S.missing.length));
   slot("song");
   slot("voice");
+  loadWave();
   renderVoices();
   renderWorks();
   if (!currentWork) $("#playback").hidden = true;
@@ -251,10 +283,17 @@ async function begin(path, body, file, cb) {
   dialog.close();
   busy = true;
   updateBusy();
-  afterJob = cb;
+  afterJob = cb || "";
   try {
     const job = await request(path,body,file);
-    await monitor(job);
+    const length=find("songs",chosen.song)?.seconds||0;
+    const duration=body.mode==="preview"?Math.min(20,length-(body.start||0)):length;
+    const recent=S.works.filter(w=>w.seconds>=10 && w.elapsed>0).slice(0,5);
+    const rate=recent.length?recent.reduce((s,w)=>s+w.elapsed/w.seconds,0)/recent.length:2.8;
+    const estimate=body.mode?Math.ceil(Math.max(24,duration*rate+length*.08)):0;
+    const pending={id:job.id,intent:afterJob,estimate,key:body.key||""};
+    localStorage.setItem("altPending",JSON.stringify(pending));
+    await monitor(job,pending);
   } catch(error) { resetProgress(); alertBar(error.message); }
 }
 function resetProgress() {
@@ -263,28 +302,33 @@ function resetProgress() {
   $("#progress").hidden = true;
   updateBusy();
 }
-async function monitor(job) {
+async function monitor(job,pending={}) {
   S.job = job;
   clearTimeout(jobTimer);
-  if (!job) return resetProgress();
+  if (!job || (pending.id && pending.id!==job.id)){
+    resetProgress();await refresh();return alertBar("任务已结束，请查看历史记录。");
+  }
   if (job.status === "running") {
     busy = true;
     updateBusy();
     $("#progress").hidden = false;
     $("#phase").textContent = job.phase;
     $("#elapsed").textContent = clock(Math.max(0,Date.now()/1000-job.started));
+    const remain=pending.estimate-Math.max(0,Date.now()/1000-job.started);
+    $("#estimate").textContent=pending.estimate ? (remain>0?"预计还需 "+clock(Math.ceil(remain)):"正在处理，已超过预计时间"):"";
     $("progress").value = job.percent;
     $("#cancel").hidden = !job.cancelable;
     jobTimer = setTimeout(async ()=>{
-      try { await monitor(await request("/api/job")); }
+      try { await monitor(await request("/api/job?key="+job.id),pending); }
       catch(error) { resetProgress(); alertBar("本地服务连接中断，请刷新重试。"); }
     },800);
     return;
   }
   resetProgress();
-  const cb = afterJob;
-  afterJob = null;
   await refresh();
+  if(!pending.id) return;
+  if(JSON.parse(localStorage.altPending||"null")?.id===job.id)localStorage.removeItem("altPending");
+  const cb=pending.intent;
   if (job.status === "error") return alertBar(job.phase);
   if (job.status === "cancelled") return message("任务已取消");
   const data = job.result;
@@ -292,19 +336,16 @@ async function monitor(job) {
     choose(job.kind,data.id);
     if (job.kind === "voice") message(data.reused ? "已复用音色 · "+data.name+" · "+data.label : "已存入本机音色库 · 起点 "+clock(data.start));
   } else if (["preview","full"].includes(job.kind)) {
-    choose("song",data.song_id);
-    choose("voice",data.voice_id);
-    if (job.kind === "preview") {
-      $("#startChoice").value = "manual";
-      $("#start").value = Math.floor(data.start*10)/10;
-      $("#manual").hidden = false;
-    }
-    showWork(data.id);
+    restoreWork(data);
   } else {
-    const notes = {upload:"音色已存入私库", sync:"私库目录已刷新", download:"音色已下载", release:"已释放本机空间",trash:"作品已移到废纸篓"};
+    const notes = {cleanup:"临时缓存已清理",preference:"本机音色信息已更新",trashVoice:"本机音色已移到废纸篓",upload:"音色已存入私库", sync:"私库目录已刷新", download:"音色已下载", release:"已释放本机空间",trash:"作品已移到废纸篓"};
     message(notes[job.kind] || "完成");
   }
-  if (cb) cb(data);
+  if(cb==="use" && data?.id===pending.key)choose("voice",data.id);
+  if(cb==="picker")showLibrary();
+  if(cb==="storage")storage();
+  if(job.kind==="trash"){currentWork="";$("#playback").hidden=true;}
+  if(job.kind==="trashVoice" && chosen.voice===pending.key)choose("voice","");
 }
 function uploadFile(file, params) {
   if (!file) return;
@@ -316,10 +357,11 @@ function songFile(file) {
 }
 function newVoice(file) {
   if (busy) return;
-  const artists = [...new Set(S.voices.map(v=>v.name))].map(name=>`<option value="${esc(name)}"></option>`).join("");
+  const artists = [...new Set(S.voices.map(displayName))];
   modal("添加音色",`<form id="voiceForm">
-    <label class="field">歌手或音色名称<input name="name" list="artists" maxlength="48" required placeholder="音色名称" autocomplete="off"></label>
-    <datalist id="artists">${artists}</datalist>
+    <div class="field artistBox"><label for="artistName">歌手或音色名称</label>
+      <input id="artistName" name="name" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="artists" maxlength="48" required placeholder="音色名称" autocomplete="off">
+      <div id="artists" role="listbox" aria-label="已有歌手" hidden></div></div>
     <label class="field">片段名称<input name="label" maxlength="48" required value="片段 ${S.voices.length+1}" autocomplete="off"></label>
     <label class="field">参考音频<input name="file" type="file" accept="audio/*,.m4a,.flac,.aiff" required></label>
     <fieldset><legend>素材类型</legend>
@@ -329,6 +371,7 @@ function newVoice(file) {
     <div class="modal-foot">${icon("hard-drive")}仅存本机<button class="primary" data-job>${icon("plus")}提取音色</button></div>
   </form>`);
   const form = $("#voiceForm");
+  artistPicker($("#artistName"),artists);
   if (file) {
     const files = new DataTransfer();
     files.items.add(file);
@@ -351,14 +394,14 @@ function showLibrary() {
     </div><div id="libraryItems"></div>`);
   const redraw = () => {
     const query = $("#pickerQuery").value.trim().toLowerCase();
-    const list = S.voices.filter(v=>(v.name + " " + v.label).toLowerCase().includes(query));
+    const list = S.voices.filter(v=>(displayName(v) + " " + displayLabel(v)).toLowerCase().includes(query));
     $("#libraryItems").innerHTML = list.map(v=>voiceRow(v,true)).join("") || empty("mic-vocal",query?"未找到音色":"暂无音色");
     updateBusy();
     paintAudio();
   };
-  $("#pickerQuery").oninput = redraw;
+  $("#pickerQuery").oninput = ()=>{stopAudio();redraw();};
   $("#pickerAdd").onclick = () => newVoice();
-  if ($("#pickerSync")) $("#pickerSync").onclick = () => library("sync","",showLibrary);
+  if ($("#pickerSync")) $("#pickerSync").onclick = () => library("sync","","picker");
   redraw();
 }
 function recentSongs() {
@@ -384,7 +427,7 @@ function library(action,key="",cb) {
 function submit(mode) {
   if (!find("songs",chosen.song)) return message("请先导入原唱歌曲。");
   if (!find("voices",chosen.voice)) return message("请选择目标音色。");
-  const start = mode === "preview" && $("#startChoice").value === "manual" ? Number($("#start").value):null;
+  const start = mode === "preview" && !$("#manual").hidden ? Number($("#start").value):null;
   if (start !== null && (!$("#start").checkValidity() || start > find("songs",chosen.song).seconds-3))
     return message("请调整起点，至少保留 3 秒。",true);
   begin("/api/convert",{...chosen,mode,start});
@@ -403,9 +446,9 @@ function setup() {
     <div class="infoLine">YingMusic-SVC · UVR <span>${S.missing.length?"缺少 "+esc(S.missing.join("、")):"已安装"}</span></div>
     <div class="infoLine">GitHub 私库 <span>${S.bound?"已绑定":"未绑定"}</span></div>`);
   $("#cancel").onclick = () => request("/api/cancel/"+S.job.id,{}).catch(e=>message(e.message,true));
-  $("#startChoice").onchange = () => $("#manual").hidden = $("#startChoice").value !== "manual";
-  $("#findVoice").oninput = renderVoices;
-  $("#findWork").oninput = renderWorks;
+  controls();
+  $("#findVoice").oninput = ()=>{stopAudio();renderVoices();};
+  $("#findWork").oninput = ()=>{stopAudio();renderWorks();};
   $("#reset").onclick = () => {
     choose("voice","");
     choose("song","");
@@ -415,6 +458,7 @@ function setup() {
   $("#filters").onclick = e => {
     const item = e.target.closest("button");
     if (!item) return;
+    stopAudio();
     filter = item.dataset.mode;
     $$("#filters button").forEach(el=>el.setAttribute("aria-pressed", String(el===item)));
     renderWorks();
@@ -438,32 +482,37 @@ function setup() {
     if ("close" in data) return dialog.close();
     if (data.add === "song") {dialog.close(); return $("#songFile").click();}
     if (data.add === "voice") return newVoice();
-    if (data.track) return setAB(data.track);
-    if (data.play) return playToggle(data.play);
+    if (data.track) return setAB(data.track,data.id);
+    if (data.play) {excerpt=false;return playToggle(data.play);}
+    if(data.fav){
+      const v=find("voices",data.fav);
+      return pref(v,!v.favorite);
+    }
+    if(data.edit)return editVoice(find("voices",data.edit));
+    if(data.folder)return request("/api/folder/"+data.folder,{}).catch(e=>message(e.message,true));
     if (data.action) return library(data.action,data.key);
     if (data.trash) {
       const work = find("works",data.trash);
-      modal("移到废纸篓",`<p><strong>${esc(work.title)} · ${esc(work.name)} · ${clock(work.seconds)}</strong></p>
+      modal("移到废纸篓",`<p><strong>${esc(work.title)} · ${workDesc(work)} · ${shortDate(work.created)}</strong></p>
         <p>将移除这条历史记录及其对比音频。原始歌曲、音色和导出的文件都会保留。</p>
         <div class="modal-foot"><button class="plain" data-close>取消</button>
         <button class="primary" id="trashWork" data-job>${icon("trash-2")}确认移除</button></div>`);
-      $("#trashWork").onclick = () => begin("/api/works/"+data.trash+"/trash?confirmed=true",{},null,()=>{
-        if (currentWork === data.trash) { currentWork = ""; $("#playback").hidden = true; }
-      });
+      $("#trashWork").onclick = () => begin("/api/works/"+data.trash+"/trash?confirmed=true",{});
       return;
     }
     if (data.choose) {
       if (data.choose === "voice" && !find("voices",data.key).local)
-        return library("download",data.key,()=>choose("voice",data.key));
+        return library("download",data.key,"use");
       return choose(data.choose,data.key);
     }
     if (data.compare && !busy) {
       const w = find("works",data.compare);
-      choose("song",w.song_id);
-      choose("voice",w.voice_id);
-      showWork(data.compare);
+      restoreWork(w);
     }
   });
+  document.addEventListener("toggle",e=>{
+    if(e.target.matches("details:not([open])") && e.target.querySelector("[data-on=true]"))stopAudio();
+  },true);
   dialog.addEventListener("close",()=>{if (!dialog.open) stopAudio();});
   window.addEventListener("hashchange",switchPage);
   ["play","pause","ended","timeupdate"].forEach(event=>audio.addEventListener(event,paintAudio));
@@ -473,7 +522,15 @@ async function init() {
   setup();
   try {
     await refresh();
-    if (S.job?.status==="running") await monitor(S.job);
+    const saved=JSON.parse(localStorage.altStart||"null");
+    if(saved?.song===chosen.song && find("songs",chosen.song) && Number.isFinite(saved.at))
+      setMode("manual",saved.at);
+    const pending=JSON.parse(localStorage.altPending||"null");
+    if(pending?.id) {
+      const job=await request("/api/job?key="+pending.id);
+      if(job)await monitor(job,pending);
+      else localStorage.removeItem("altPending");
+    }else if(S.job?.status==="running")await monitor(S.job);
   } catch {
     $("#health").textContent = "连接中断";
     alertBar("无法连接本地服务，请检查 AltVoice 是否正在运行。");

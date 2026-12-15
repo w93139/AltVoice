@@ -9,7 +9,8 @@ from pathlib import Path
 HOME = Path.home()
 SUPPORT = HOME / "Library" / "Application Support"
 DEFAULT_ENGINE = SUPPORT / "CodexAudio" / "YingMusic-SVC"
-DEFAULT_DATA = HOME / "Desktop" / "工作区" / "AltVoice" / "个人数据"
+DEFAULT_DATA = HOME / "Desktop" / "AltVoice" / "个人数据"
+LEGACY_DATA = HOME / "Desktop" / "工作区" / "AltVoice" / "个人数据"
 CHECKOUT = Path(__file__).resolve().parents[1]
 CLIP_ID = re.compile("[a-f0-9]{64}")
 ITEM_ID = re.compile("[a-f0-9]{32}")
@@ -27,6 +28,16 @@ def configured(key, default):
     return Path(os.environ.get("ALTVOICE_" + key, default)).expanduser().resolve()
 
 
+def data_root():
+    # Keep existing installs on their original library until explicitly moved.
+    unused = not DEFAULT_DATA.exists() or (DEFAULT_DATA.is_dir() and not any(DEFAULT_DATA.iterdir()))
+    if unused and (LEGACY_DATA / "AltVoice.sqlite3").is_file():
+        return configured("DATA", LEGACY_DATA)
+    if DEFAULT_DATA.resolve().is_relative_to(CHECKOUT):
+        return configured("DATA", SUPPORT / "AltVoice" / "个人数据")
+    return configured("DATA", DEFAULT_DATA)
+
+
 def tool(name):
     local = HOME / ".local/bin" / name
     return str(local) if local.is_file() else shutil.which(name)
@@ -34,7 +45,7 @@ def tool(name):
 
 @dataclass(frozen=True)
 class Settings:
-    data: Path = field(default_factory=lambda: configured("DATA", DEFAULT_DATA))
+    data: Path = field(default_factory=data_root)
     engine: Path = field(default_factory=lambda: configured("ENGINE", DEFAULT_ENGINE))
     models: Path = field(
         default_factory=lambda: configured("SHARED", DEFAULT_ENGINE.parent / "SeedVC/models")

@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import uuid
+from collections import deque
 from pathlib import Path
 
 from .config import Problem
@@ -94,15 +95,20 @@ class Runner:
         self.lock = threading.Lock()
         self.current = None
         self.thread = None
+        self.history = deque(maxlen=24)
 
-    def status(self):
+    def status(self, key=None):
         with self.lock:
-            return self.current.snapshot() if self.current else None
+            if self.current and (not key or self.current.row["id"] == key):
+                return self.current.snapshot()
+            return next((row for row in self.history if row["id"] == key), None)
 
     def submit(self, kind, operation, cancelable=False):
         with self.lock:
             if self.current and self.current.snapshot()["status"] == "running":
                 raise Problem("已有任务在处理，请稍后再试。")
+            if self.current:
+                self.history.append(self.current.snapshot())
             task = Task(kind, cancelable)
             self.current = task
             self.thread = threading.Thread(target=self._work, args=(task, operation), daemon=False)

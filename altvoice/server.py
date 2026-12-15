@@ -1,9 +1,8 @@
 """Loopback-only HTTP interface for the local workspace."""
 
 import re
-import shutil
 import subprocess
-import tempfile
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -13,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import VERSION, audio
+from . import VERSION, audio, cache
 from .clip import local_bytes
 from .cloud import PrivateLibrary
 from .config import MAX_UPLOAD, Problem, Settings, clean_text
@@ -31,9 +30,15 @@ class Conversion(BaseModel):
 
 class Action(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["sync", "upload", "release", "download"]
+    action: Literal["sync", "upload", "release", "download", "trashVoice"]
     key: str = ""
     confirmed: bool = False
+
+
+class Preference(BaseModel):
+    name: str
+    label: str
+    favorite: bool
 
 
 def trash_work(store, key):
@@ -46,7 +51,9 @@ def trash_work(store, key):
     ):
         raise Problem("未找到作品文件夹，请检查本机文件。")
     if any(
-        p.name not in ("original.wav", "result.wav", ".DS_Store") or not p.is_file() or p.is_symlink()
+        p.name not in ("original.wav", "result.wav", ".DS_Store", "work.json")
+        or not p.is_file()
+        or p.is_symlink()
         for p in folder.iterdir()
     ):
         raise Problem("作品目录中有其他文件，已保留全部内容。")
@@ -60,10 +67,13 @@ def trash_work(store, key):
 def create_app(settings: Settings):
     store = Store(settings, PrivateLibrary(settings.binding))
     runner = Runner()
+    upload_lock = threading.Lock()
     static = Path(__file__).parent / "static"
 
     @asynccontextmanager
     async def lifespan(app):
+        store.recover_voices()
+        store.recover_works()
         yield
         runner.close()
 
@@ -112,13 +122,51 @@ def create_app(settings: Settings):
             "bound": settings.binding.is_file(),
             "voices": store.voices(),
             "songs": store.rows("song"),
-            "works": store.rows("work"),
+            "works": sorted(store.rows("work"), key=lambda w: w["created"], reverse=True),
             "job": runner.status(),
         }
 
     @app.get("/api/job")
-    def job():
-        return runner.status()
+    def job(key: str | None = None):
+        return runner.status(key)
+
+    @app.get("/api/wave/{key}")
+    def wave(key: str):
+        path = store.media("song", key)
+        if not path.is_file() or path.is_symlink():
+            raise Problem("原曲已移动，请重新导入。")
+        return audio.waveform(path)
+
+    @app.get("/api/storage")
+    def storage():
+        return cache.storage(settings)
+
+    @app.post("/api/folder/{kind}")
+    def open_folder(kind: Literal["data", "songs", "voices", "results", "cache"]):
+        subprocess.run(["/usr/bin/open", str(getattr(settings, kind))], check=True, timeout=10)
+        return {"opened": True}
+
+    @app.post("/api/cleanup")
+    def cleanup(confirmed: bool = False):
+        if not confirmed:
+            raise Problem("请确认清理。")
+
+        def run(task):
+            if not upload_lock.acquire(blocking=False):
+                raise Problem("正在导入音频，请稍后再试。")
+            try:
+                clear_interrupted(settings)
+            finally:
+                upload_lock.release()
+            return cache.storage(settings)
+
+        return runner.submit("cleanup", run)
+
+    @app.post("/api/preference/{key}")
+    def preference(key: str, data: Preference):
+        return runner.submit(
+            "preference", lambda task: store.preference(key, data.name, data.label, data.favorite)
+        )
 
     @app.post("/api/cancel/{key}")
     def cancel(key: str):
@@ -140,30 +188,40 @@ def create_app(settings: Settings):
         else:
             title = clean_text(title, 150)
         options = {"kind": kind, "title": title, "name": name, "label": label, "dry": dry, "start": start}
-        with tempfile.NamedTemporaryFile(dir=settings.cache, prefix="source-", delete=False) as temp:
-            path = Path(temp.name)
-            try:
+        if not upload_lock.acquire(blocking=False):
+            raise Problem("正在整理本地文件，请稍后再试。")
+        try:
+            area = cache.create(settings)
+        except BaseException:
+            upload_lock.release()
+            raise
+        path = area / "incoming"
+        try:
+            with path.open("xb") as temp:
                 async for chunk in request.stream():
                     if temp.tell() + len(chunk) > MAX_UPLOAD:
                         raise Problem("文件太大，请选择小于 250 MB 的音频。")
                     temp.write(chunk)
                 if temp.tell() == 0:
                     raise Problem("文件为空。")
-            except BaseException:
-                path.unlink(missing_ok=True)
-                raise
+        except BaseException:
+            upload_lock.release()
+            cache.discard(area)
+            raise
 
         def ingest(task):
             try:
                 return audio.import_audio(store, path, options, task)
             finally:
-                path.unlink(missing_ok=True)
+                cache.discard(area)
 
         try:
             return runner.submit(kind, ingest, cancelable=True)
         except Exception:
-            path.unlink(missing_ok=True)
+            cache.discard(area)
             raise
+        finally:
+            upload_lock.release()
 
     @app.post("/api/convert")
     def convert(options: Conversion):
@@ -178,7 +236,7 @@ def create_app(settings: Settings):
 
     @app.post("/api/library")
     def library(options: Action):
-        if options.action in ("upload", "release") and not options.confirmed:
+        if options.action in ("upload", "release", "trashVoice") and not options.confirmed:
             raise Problem("请先确认此操作。")
 
         def operate(task):
@@ -194,6 +252,8 @@ def create_app(settings: Settings):
             if options.action == "release":
                 task.stage("核对私库副本", 30)
                 store.release(options.key)
+            if options.action == "trashVoice":
+                store.trash_voice(options.key)
             return {"id": options.key}
 
         return runner.submit(options.action, operate)
@@ -223,7 +283,10 @@ def create_app(settings: Settings):
             part = "试听" if row["mode"] == "preview" else "整曲"
             title = re.sub(r'[\\/:*?"<>|]', "_", row["title"])[:42]
             singer = re.sub(r'[\\/:*?"<>|]', "_", row["name"])[:22]
-            name = f"{title} - {singer} ({part}).wav"
+            label = re.sub(r'[\\/:*?"<>|]', "_", row["label"])[:14]
+            if row["mode"] == "preview":
+                part += f"-{row['start']:g}s"
+            name = f"{title[:24]} - {singer[:14]} - {label} ({part}) {key[:6]}.wav"
         return FileResponse(path, media_type="audio/wav", filename=name)
 
     app.mount("/static", StaticFiles(directory=static), name="static")
@@ -231,11 +294,5 @@ def create_app(settings: Settings):
 
 
 def clear_interrupted(settings):
-    # Only run with an exclusive workspace lock, before accepting requests.
     for path in settings.cache.iterdir():
-        if path.is_symlink():
-            continue
-        if path.name.startswith("work-") and path.is_dir():
-            shutil.rmtree(path)
-        elif path.name.startswith("source-") and path.is_file():
-            path.unlink()
+        cache.discard(path)

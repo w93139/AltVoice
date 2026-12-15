@@ -2,11 +2,14 @@
 
 import json
 import sqlite3
+import subprocess
 import time
 from contextlib import contextmanager
 
+import soundfile as sf
+
 from .clip import atomic_write, local_bytes, validate
-from .config import Problem, safe_id
+from .config import ITEM_ID, SR, Problem, clean_text, safe_id
 
 
 class Store:
@@ -88,6 +91,7 @@ class Store:
 
     def voices(self):
         remote = self.catalog()
+        prefs = self.preferences()
         local = {row["id"]: row for row in self.rows("voice")}
         result = []
         for key in dict.fromkeys([*local, *remote]):
@@ -97,6 +101,7 @@ class Store:
             result.append(
                 {
                     **row,
+                    **prefs.get(key, {}),
                     "local": ready,
                     "cloud": remote.get(key) == row,
                     "conflict": key in remote and remote[key] != row,
@@ -104,6 +109,77 @@ class Store:
                 }
             )
         return result
+
+    def preferences(self):
+        return {r["id"]: r for r in self.rows("preference")}
+
+    def preference(self, key, name, label, favorite):
+        safe_id(key, True)
+        if not any(v["id"] == key for v in self.voices()):
+            raise Problem("音色已移除，请刷新。")
+        value = {"id": key, "alias": clean_text(name), "caption": clean_text(label), "favorite": favorite}
+        self.put("preference", value)
+        return value
+
+    def trash_voice(self, key):
+        entry = self.one("voice", key)
+        if key in self.catalog():
+            raise Problem("音色在私库中，请使用释放本机空间。")
+        local_bytes(self.settings.voices, entry)
+        path = self.media("voice", key)
+        try:
+            subprocess.run(["/usr/bin/trash", str(path)], check=True, timeout=20)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise Problem("移到废纸篓失败，音色记录已保留。") from exc
+        with self.db() as db:
+            db.execute("UPDATE entries SET kind='trashed' WHERE kind='voice' AND id=?", (key,))
+
+    def recover_voices(self):
+        for row in self.rows("trashed"):
+            try:
+                local_bytes(self.settings.voices, row)
+            except (Problem, OSError):
+                continue
+            with self.db() as db:
+                db.execute(
+                    "UPDATE OR IGNORE entries SET kind='voice' WHERE kind='trashed' AND id=?", (row["id"],)
+                )
+
+    def recover_works(self):
+        """Re-index completed exports after interrupted database writes."""
+        known = {w["id"] for w in self.rows("work")}
+        for folder in self.settings.results.iterdir():
+            if folder.name in known or not ITEM_ID.fullmatch(folder.name) or folder.is_symlink():
+                continue
+            files = [folder / name for name in ("work.json", "result.wav", "original.wav")]
+            if any(p.is_symlink() or not p.is_file() for p in files):
+                continue
+            try:
+                row = json.loads(files[0].read_bytes())
+                if (
+                    not isinstance(row, dict)
+                    or row.get("id") != folder.name
+                    or row.get("mode") not in ("preview", "full")
+                ):
+                    continue
+                safe_id(row["song_id"])
+                safe_id(row["voice_id"], True)
+                for key in ("name", "label", "title"):
+                    clean_text(row[key], 150)
+                if not all(
+                    type(row[key]) in (int, float) and 0 <= row[key] < 10**11
+                    for key in ("start", "created", "elapsed", "seconds")
+                ):
+                    continue
+                frames = round(row["seconds"] * SR)
+                tracks = [sf.info(p) for p in files[1:]]
+                if frames <= 0 or any(
+                    info.samplerate != SR or info.frames != frames or info.channels != 2 for info in tracks
+                ):
+                    continue
+                self.put("work", row)
+            except (ValueError, KeyError, OSError, Problem, sf.LibsndfileError):
+                continue
 
     def add_voice(self, entry, data):
         path = self.media("voice", entry["id"])
@@ -114,6 +190,7 @@ class Store:
                 break
         atomic_write(path, data)
         self.put("voice", entry)
+        self.delete("trashed", entry["id"])
         return entry
 
     def get_voice(self, key):

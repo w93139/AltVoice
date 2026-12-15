@@ -1,9 +1,9 @@
 """Audio preparation, separation, local inference and conservative stereo mix."""
 
 import hashlib
+import json
 import math
 import shutil
-import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from .cache import workspace
 from .clip import pack
 from .config import MAX_TRACK_SECONDS, MODEL, SR, Problem, clean_text, tool
 
@@ -77,11 +78,20 @@ def separate(settings, source, folder, task):
         "人声分离失败，请检查 UVR 模型和音频格式。",
         timeout=1800,
     )
+    source_info = sf.info(source)
     stems = []
     for label in ("Vocals", "Instrumental"):
         match = list(folder.glob(f"*_({label})_*.wav"))
-        if len(match) != 1 or sf.info(match[0]).samplerate != SR:
+        if len(match) != 1:
             raise Problem("没有取得匹配的人声与伴奏，请检查分离器版本。")
+        info = sf.info(match[0])
+        if (
+            info.samplerate != SR
+            or info.channels != source_info.channels
+            or not info.frames
+            or info.frames != source_info.frames
+        ):
+            raise Problem("分离音轨与原曲长度或声道不符，请重新导入或更换音源。")
         stems.append(match[0])
     return stems
 
@@ -94,6 +104,14 @@ def levels(path, frame=4410):
             frames = np.pad(mono, (0, -len(mono) % frame)).reshape(-1, frame)
             values.extend(np.sqrt(np.mean(frames * frames, axis=1)))
     return np.array(values)
+
+
+def waveform(path):
+    frames = sf.info(path).frames
+    energy = levels(path, max(1, math.ceil(frames / 960)))
+    if not len(energy):
+        raise Problem("无法读取波形。")
+    return np.round(100 * np.sqrt(energy / max(0.001, float(energy.max())))).astype(int).tolist()
 
 
 def window(voice, length, start=None, backing=None):
@@ -149,8 +167,8 @@ def clip_from(voice, backing, name, label, start=None):
 
 def import_audio(store, source, options, task):
     settings = store.settings
-    with tempfile.TemporaryDirectory(dir=settings.cache, prefix="work-") as work:
-        raw = Path(work) / "source.wav"
+    with workspace(settings) as work:
+        raw = work / "source.wav"
         task.stage("读取音频", 8)
         duration = decode(source, raw, task)
         if options["kind"] == "song":
@@ -212,8 +230,8 @@ def convert(store, song_id, voice_id, mode, start, task):
         raise Problem("原始歌曲文件已移动，请重新导入。")
     task.stage("准备目标音色", 4)
     target = store.get_voice(voice_id)
-    with tempfile.TemporaryDirectory(dir=settings.cache, prefix="work-") as root:
-        work = Path(root)
+    prefs = store.preferences().get(voice_id, {})
+    with workspace(settings) as work:
         task.stage("分离原唱与伴奏", 15)
         vocal, bed = separate(settings, source, work / "stems", task)
         preview = mode == "preview"
@@ -246,8 +264,8 @@ def convert(store, song_id, voice_id, mode, start, task):
             "song_id": song_id,
             "title": song["title"],
             "voice_id": voice_id,
-            "name": target["name"],
-            "label": target["label"],
+            "name": prefs.get("alias", target["name"]),
+            "label": prefs.get("caption", target["label"]),
             "mode": mode,
             "start": round(offset, 3),
             "seconds": len(dry) / SR,
@@ -265,6 +283,7 @@ def convert(store, song_id, voice_id, mode, start, task):
             except OSError:
                 shutil.copyfile(source, export / "original.wav")
         sf.write(export / "result.wav", mixed, SR)
+        (export / "work.json").write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
         task.stage("保存作品", 98)
         export.replace(settings.results / row["id"])
         store.put("work", row)
